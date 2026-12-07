@@ -21,15 +21,21 @@ class MUSDBDataset(Dataset):
         root=Path(root)/split
         self.songs=[p for p in sorted(root.iterdir()) if p.is_dir() and all((p/(s+'.wav')).exists() for s in STEMS)] if root.exists() else []
         if limit_songs:self.songs=self.songs[:limit_songs]
+        if clip_seconds * SR <= 1024 or samples_per_song < 1:
+            raise ValueError('clip must exceed 1024 samples and samples_per_song must be positive')
         self.clip_length=int(SR*clip_seconds)
         self.samples_per_song=samples_per_song
         self.seed=seed
         if not self.songs: raise FileNotFoundError('MUSDB18-HQ missing (expected train/<song>/vocals.wav etc.)')
         for song in self.songs:
+            lengths = []
             for stem in STEMS:
                 info=sf.info(str(song/(stem+'.wav')))
+                lengths.append(info.frames)
                 if info.samplerate!=SR or info.channels!=2:
                     raise ValueError(f'Expected stereo 44100 Hz: {song}/{stem}.wav got {info.samplerate} {info.channels}')
+            if len(set(lengths)) != 1 or lengths[0] == 0:
+                raise ValueError(f'Stem lengths must match and be nonzero: {song}')
     def __len__(self): return len(self.songs)*self.samples_per_song
     def __getitem__(self,idx):
         song=self.songs[idx//self.samples_per_song]
@@ -59,14 +65,34 @@ def train(args):
     train_ids=[i for i in range(len(ds)) if i//ds.samples_per_song<cutoff]
     val_ids=[i for i in range(len(ds)) if i//ds.samples_per_song>=cutoff]
     if not val_ids: raise ValueError('Not enough songs after split; increase --limit-songs')
-    train_loader=DataLoader(torch.utils.data.Subset(ds,train_ids),batch_size=args.batch_size,shuffle=True,num_workers=0)
     val_loader=DataLoader(torch.utils.data.Subset(ds,val_ids),batch_size=args.batch_size,num_workers=0)
     device='cuda' if torch.cuda.is_available() and not args.cpu else 'cpu'
     model=SmallUNet(base=args.base).to(device)
     opt=torch.optim.AdamW(model.parameters(),lr=args.lr)
     output=Path(args.output); output.mkdir(parents=True,exist_ok=True)
-    best=float('inf'); log=[]
-    for epoch in range(args.epochs):
+    if args.epochs < 1 or args.batch_size < 1:
+        raise ValueError('epochs and batch size must be positive')
+    signature = dict(songs=[p.name for p in songs], seed=args.seed, base=args.base,
+                     clip_seconds=args.clip_seconds, samples_per_song=args.samples_per_song,
+                     batch_size=args.batch_size, lr=args.lr)
+    best=float('inf'); log=[]; start_epoch=0
+    if args.resume:
+        checkpoint=torch.load(args.resume,map_location=device,weights_only=False)
+        if checkpoint.get('training_signature') != signature:
+            raise ValueError('Resume settings or song list differ from checkpoint')
+        model.load_state_dict(checkpoint['model'])
+        opt.load_state_dict(checkpoint['optimizer'])
+        start_epoch=checkpoint['epoch']; best=checkpoint['best_val_l1']
+        log=checkpoint['history']
+        if args.epochs <= start_epoch:
+            raise ValueError('--epochs is the total target and must exceed checkpoint epoch')
+    (output/'split.json').write_text(json.dumps({'train':[p.name for p in songs[:cutoff]],
+                                                 'validation':[p.name for p in songs[cutoff:]],
+                                                 'seed':args.seed},indent=2),encoding='utf-8')
+    for epoch in range(start_epoch,args.epochs):
+        generator=torch.Generator().manual_seed(args.seed+epoch)
+        train_loader=DataLoader(torch.utils.data.Subset(ds,train_ids),batch_size=args.batch_size,
+                                shuffle=True,num_workers=0,generator=generator)
         t0=time.perf_counter(); model.train(); tr=[]
         for mix,targets in train_loader:
             mix=mix.to(device);targets=targets.to(device)
@@ -83,11 +109,14 @@ def train(args):
         metric=sum(vl)/len(vl)
         row=dict(epoch=epoch+1,train_l1=sum(tr)/len(tr),val_l1=metric,elapsed_s=time.perf_counter()-t0)
         print(row,flush=True);log.append(row)
-        if metric<best:
-            best=metric
-            torch.save({'model':model.state_dict(),'base':args.base,'sample_rate':SR,
-                        'epoch':epoch+1,'val_l1':metric,'seed':args.seed},output/'unet_best.pt')
-    (output/'training_history.json').write_text(json.dumps(log,indent=2),encoding='utf-8')
+        improved=metric<best
+        best=min(best,metric)
+        checkpoint={'model':model.state_dict(),'optimizer':opt.state_dict(),'base':args.base,
+                    'sample_rate':SR,'epoch':epoch+1,'val_l1':metric,'best_val_l1':best,
+                    'seed':args.seed,'history':log,'training_signature':signature}
+        torch.save(checkpoint,output/'unet_last.pt')
+        if improved: torch.save(checkpoint,output/'unet_best.pt')
+        (output/'training_history.json').write_text(json.dumps(log,indent=2),encoding='utf-8')
     print('saved',output/'unet_best.pt')
 
 if __name__=='__main__':
@@ -97,4 +126,5 @@ if __name__=='__main__':
     p.add_argument('--batch-size',type=int,default=2);p.add_argument('--limit-songs',type=int,default=0)
     p.add_argument('--lr',type=float,default=1e-3);p.add_argument('--seed',type=int,default=42)
     p.add_argument('--base',type=int,default=16);p.add_argument('--cpu',action='store_true')
+    p.add_argument('--resume',default=None,help='unet_last.pt; --epochs is total target epochs')
     train(p.parse_args())

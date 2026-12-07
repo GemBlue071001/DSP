@@ -1,101 +1,65 @@
-# Concert DSP — baseline 2 tuần (bản kỹ thuật khởi động)
+# Concert DSP — tách giọng hát và nhạc nền
 
-**Mục tiêu**: mô hình hóa bản thu concert thành spectrogram, ước lượng **2 nguồn** (`vocals`, `instrumental`), thử giảm crowd riêng và đánh giá bằng SI-SDR. Dự án này là **starter triển khai**, không phải kết quả cuối kỳ và **không bao gồm** dữ liệu MUSDB18-HQ/trọng số BS-RoFormer.
+Baseline hai tuần: U-Net nhỏ tự xây dựng so với **hai checkpoint BS-RoFormer pretrained**, rồi thử một bộ giảm crowd cố định. Không bao gồm MUSDB18-HQ, bản ghi crowd hay trọng số. [Notebook Colab](notebooks/Concert_DSP_Colab.ipynb) chứa các bước chạy trên GPU. Kết quả chỉ có ý nghĩa sau khi chạy trên dữ liệu được phép sử dụng; không dùng số demo làm kết quả model.
 
-## 1. Thành phần đã viết
+## Phương pháp
 
-- `concert_dsp/dsp.py`: STFT → mask → iSTFT, Hann 2048, hop 512, 44.1k; kiểm chứng **mask=1** theo đúng chiều dài gốc; spectral mask giảm nhiễu từ khoảng nền ban đầu.
-- `concert_dsp/unet.py`: **U-Net nhỏ tự viết**, dự đoán 2 mặt nạ độc lập, giữ phase mixture; không ép `M_v+M_i=1` để tránh buộc crowd vào nhạc.
-- `concert_dsp/train.py`: đọc MUSDB18-HQ `train/<song>/{vocals,bass,drums,other}.wav`; đặt `instrumental_ref=bass+drums+other`, chia train/validation **theo bài hát**.
-- `concert_dsp/infer_unet.py`: suy luận theo đoạn có overlap-add, xuất `vocals_raw.wav` và `instrumental_raw.wav`.
-- `concert_dsp/infer_bsroformer.py`: adapter sử dụng **2 trọng số BS-RoFormer chuyên biệt**, một cho giọng hát và một cho nhạc nền (không lấy phần dư). Sử dụng bộ xử lý STFT gốc của checkpoint qua `audio-separator`.
-- `concert_dsp/simulate.py`, `run_demo.py`: tạo nguồn âm **tổng hợp rất đơn giản** và crowd ở SNR không crowd, −5, 0, +5 dB; kiểm tra SI-SDR trước/sau bộ mask giảm crowd.
-- `concert_dsp/evaluate.py`: đo SI-SDR với tham chiếu thật; nếu không có nguồn tham chiếu **không được chấm SI-SDR**.
+- U-Net: âm thanh stereo 44.100 Hz → STFT Hann tuần hoàn 2048, hop 512 → hai mask sigmoid độc lập trên biên độ → nhân với STFT phức mixture → iSTFT về đúng số mẫu. Mask không bị ép có tổng bằng 1. `instrumental` là một đầu ra học riêng, **không phải mixture trừ giọng**.
+- Train: nhãn vocals là `vocals.wav`, instrumental = `bass.wav + drums.wav + other.wav`. Mixture là tổng của hai nhãn. Loss waveform L1; AdamW; validation theo bài, không dùng tập test. Chưa huấn luyện với crowd hay phòng vang, nên không kỳ vọng tự loại crowd hoàn toàn.
+- BS-RoFormer: chạy **hai model một đích**: `bs_roformer_vocals_resurrection_unwa.ckpt` và `bs_roformer_instrumental_resurrection_unwa.ckpt`. [Registry upstream](https://github.com/nomadkaraoke/python-audio-separator/blob/main/audio_separator/models.json) ghép tương ứng với `config_bs_roformer_vocals_resurrection_unwa.yaml` và `config_bs_roformer_instrumental_resurrection_unwa.yaml`. `audio-separator` tải cả config và trọng số, dùng cấu hình gốc; mỗi lệnh chỉ lưu đích được học, không chọn stem phần dư. YAML của checkpoint instrumental gọi đích là `other`, nên adapter yêu cầu output `Other` và lưu lại thành `instrumental_raw.wav`. Xem giấy phép và nguồn gốc checkpoint trước khi sử dụng; không phân phối lại trọng số trong repo.
+- Crowd mask: spectral subtraction đơn giản dựa vào 0,35 giây đầu; floor 0,20, strength 1,15. Không có bảo đảm giữ được giọng/crowd hát theo. Tất cả điều kiện và cả hai backend dùng cùng tham số.
 
-> **Cực kỳ quan trọng:** thư mục `outputs/demo` sử dụng `raw = reference + 0.5*crowd` để kiểm thử độc lập bước lọc crowd. Đây là **oracle proxy**, KHÔNG PHẢI đầu ra U-Net/BS-RoFormer. Các điểm ở demo **không phải** điểm tách nguồn concert. Các âm thanh là nhạc tổng hợp, không phải giọng ca sĩ thật.
+## Cài đặt và kiểm thử
 
-## 2. Cài đặt
-
-Python 3.10–3.12; dùng môi trường ảo riêng. CPU có thể chạy thử DSP/U-Net (huấn luyện thực tế nên có GPU).
+Python 3.10–3.12, `ffmpeg` trên PATH; GPU CUDA khuyến nghị. Dùng venv riêng và cài PyTorch CUDA phù hợp máy trước nếu cần.
 
 ```bash
 python -m venv .venv
-# Windows PowerShell:
-.venv\Scripts\activate
-# Linux/macOS:
-# source .venv/bin/activate
+# Linux: source .venv/bin/activate
+# Windows PowerShell: .venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-```
-
-Chạy tại **thư mục gốc** project:
-
-```bash
+# Chỉ cần cho BS-RoFormer; CPU extra cài ONNX runtime, model PyTorch vẫn dùng CUDA khi có.
+pip install "audio-separator[cpu]==0.49.1" audioread
 python -m pytest -q
 python -m concert_dsp.run_demo --output outputs/demo
 ```
 
-Sau đó mở `outputs/demo/stft_identity.json`, `crowd_ablation.csv`, các tệp WAV trong từng mức SNR. Trong các số liệu, giá trị delta âm (nếu có) là bằng chứng mask làm hỏng nguồn, **không được lược bỏ**.
+`run_demo` tạo âm thanh tổng hợp và `raw = reference + 0.5*crowd`: đây là oracle proxy để kiểm tra bộ lọc, **không phải** dự đoán của model và không dùng làm điểm tách nguồn. `stft_identity.json` kiểm tra mask=1. Không commit dữ liệu, audio, checkpoint hay kết quả phát sinh.
 
-## 3. Huấn luyện và suy luận U-Net
+## Dữ liệu và train
 
-Tải MUSDB18-HQ hợp pháp rồi giải nén theo cấu trúc `datasets/musdb18hq/train/<song>/...`. **Không dùng test để train**.
+Tải MUSDB18-HQ theo điều khoản của bộ dữ liệu, giải nén WAV stereo 44,1 kHz cùng độ dài:
 
-```bash
-python -m concert_dsp.train --data-root datasets/musdb18hq --epochs 5 --batch-size 2 --limit-songs 20
-python -m concert_dsp.infer_unet --checkpoint outputs/train/unet_best.pt --input example.wav --output-dir outputs/unet
+```text
+datasets/musdb18hq/
+  train/<song>/{vocals,bass,drums,other}.wav
+  test/<song>/{vocals,bass,drums,other}.wav
 ```
 
-Mặc định U-Net sử dụng 44,1 kHz, Hann 2048 mẫu, hop 512 mẫu. Loss ban đầu là waveform L1 để có baseline tối giản. Chỉ được gọi là mô hình đã huấn luyện sau khi lệnh train hoàn tất và lưu checkpoint. Giới hạn hiện tại: chưa có phòng vang đa dạng/crowd augmentation trong train; cần thử nghiệm thực tế và điều chỉnh.
-
-## 4. BS-RoFormer với nguồn checkpoint rõ ràng
-
-Cài riêng CLI `audio-separator` và kiểm tra tính sẵn có của model trước khi chạy (checkpoint có thể tải lớn):
+Các bài đầy đủ trong `train` được sắp xếp tên, lấy `--limit-songs` đầu nếu có, rồi tách 80/20 theo bài; lưu danh sách vào `split.json`. Mỗi bài dùng các crop cố định xác định bởi seed; validation không lấy crop từ bài train. Một phép thử lớn hơn cần nhiều bài/crop, nhiều epoch, theo dõi overfit. Bộ train yêu cầu ít nhất hai bài và kiểm tra tần số, số kênh, độ dài stem.
 
 ```bash
-pip install audio-separator
-python -m concert_dsp.infer_bsroformer --input example.wav --output-dir outputs/bsroformer --dry-run
+python -m concert_dsp.train --data-root datasets/musdb18hq --output outputs/train --epochs 5 --batch-size 2 --limit-songs 20
+# --epochs là tổng số epoch, không phải số epoch bổ sung.
+python -m concert_dsp.train --data-root datasets/musdb18hq --output outputs/train --epochs 10 --batch-size 2 --limit-songs 20 --resume outputs/train/unet_last.pt
+python -m concert_dsp.infer_unet --checkpoint outputs/train/unet_best.pt --input example.wav --output-dir outputs/unet
 python -m concert_dsp.infer_bsroformer --input example.wav --output-dir outputs/bsroformer
 ```
 
-Đề xuất tên checkpoint theo model registry của `python-audio-separator`:
+`unet_last.pt` chứa model, optimizer, epoch, best validation, lịch sử và cấu hình split; `unet_best.pt` theo validation L1 nhỏ nhất. Resume giữ nguyên data, seed và tham số train, tiếp tục dùng cùng thư mục output; phép xáo trộn được seed theo epoch. Chỉ nạp checkpoint đáng tin cậy. Inference U-Net dùng overlap-add; hai tệp `vocals_raw.wav`, `instrumental_raw.wav` là đầu ra độc lập. BS-RoFormer có thể tải hàng trăm MB mỗi checkpoint; `--dry-run` chỉ in lệnh, không kiểm tra trọng số hay chạy model.
 
-- Vocals: `bs_roformer_vocals_resurrection_unwa.ckpt`
-- Instrumental: `bs_roformer_instrumental_resurrection_unwa.ckpt`
+## Cảnh concert và đánh giá
 
-Hai checkpoint riêng cùng **kiến trúc BS-RoFormer**. Đo thời gian tổng khi chạy cả hai; phải **khai báo minh bạch** sử dụng hai checkpoint chứ không đánh đồng với một model hai đầu ra. Xác minh giấy phép từng checkpoint trước khi sử dụng/đăng kèm; project không phân phối trọng số.
-
-Nguồn: https://github.com/qiuqiangkong/music_source_separation và https://github.com/nomadkaraoke/python-audio-separator . Giữ pre/postprocess đúng theo checkpoint, **không chèn cấu hình STFT của U-Net** vào nhánh này.
-
-## 5. Chấm theo đúng góp ý thầy
-
-So sánh E0=U-Net, E1=BS-RoFormer, mỗi mô hình *trước/sau spectral crowd mask*, với 4 điều kiện (không crowd, SNR −5, 0, +5 dB). Với mỗi cấu hình cần lưu nguồn vocals và instrumental có cùng vang như thành phần sạch trong mixture; cùng số mẫu/samplerate/độ trễ. Không chọn lại mask theo test. Giữ danh sách clip/seed cố định; báo cáo SI-SDR riêng từng nguồn, ΔSI-SDR sau-trước, thời gian xử lý trên cùng GPU/CPU. Dùng thử nghe cho concert thật và ghi hiện tượng mất giọng khi khán giả hát theo, mất tiếng trống, tiếng kim loại. Mốc +1 dB chỉ là **mục tiêu**.
-
-## 6. Thứ tự triển khai 14 ngày
-
-| Ngày | Công việc | Kết quả |
-| --- | --- | --- |
-| 1–3 | Cấu hình, test STFT-iSTFT, tải dữ liệu | Sai số mask=1, WAV mô phỏng |
-| 4–7 | Train U-Net nhỏ, checkpoint | WAV vocals/instrumental; lỗi/đồ thị train |
-| 8–9 | Tích hợp hai BS-RoFormer; xây 4 điều kiện SNR | WAV hai model và refs |
-| 10–11 | Crowd mask cố định + phép đối chứng không crowd | WAV trước và sau |
-| 12–14 | Chấm SI-SDR, thời gian, thử nghe, báo cáo | Bảng, ghi chú thất bại, demo |
-
-**Không làm ở bản MVP:** HT-Demucs, khử vang chuyên sâu, huấn luyện mạng crowd riêng, tách nhạc cụ đơn lẻ, hệ thống thời gian thực.
-
-## 7. An toàn phương pháp luận
-
-- Trước khi báo cáo thực nghiệm, thay toàn bộ demo oracle bằng **đầu ra thực tế** từ U-Net và BS-RoFormer.
-- Simulated crowd có nhãn riêng, giữ vang như nhạc; crowd-only đoạn đầu của toy demo là giả thiết thuận lợi cho spectral mask và không luôn tồn tại ở concert thật.
-- Không tự tạo số liệu thực nghiệm nếu chưa tải dữ liệu/chạy mô hình. Giữ nguyên kết quả âm/không cải thiện.
-- Nếu checkpoint instrumental không được cung cấp hoặc có vấn đề giấy phép, đánh dấu **chưa chạy được** thay vì lấy residual âm thầm.
-
-## 8. Chạy ma trận E0–E3 bằng đầu ra MÔ HÌNH THẬT
-
-Sau khi đã có `unet_best.pt` (từ train trên dữ liệu phù hợp) và đã cài các checkpoint BS-RoFormer, chạy:
+Dùng một bài **test chưa train/validation** và bản WAV crowd-only có quyền sử dụng, dài ít nhất `seconds + lead`. Không có crowd thật thì có thể chạy toy demo để thử code, nhưng không kết luận về concert.
 
 ```bash
-python -m concert_dsp.run_experiments --backend unet --unet-checkpoint outputs/train/unet_best.pt --scenes outputs/demo
-python -m concert_dsp.run_experiments --backend bsroformer --scenes outputs/demo
+python -m concert_dsp.prepare_scenes --song-dir "datasets/musdb18hq/test/TEN_BAI" --crowd crowd.wav --seconds 10 --offset 0 --output outputs/scenes
+python -m concert_dsp.run_experiments --backend unet --unet-checkpoint outputs/train/unet_best.pt --scenes outputs/scenes --output-dir outputs/experiment
+python -m concert_dsp.run_experiments --backend bsroformer --scenes outputs/scenes --output-dir outputs/experiment
 ```
 
-Mỗi lệnh sẽ tách thực tế trên 4 mixture, giữ ref, giảm crowd riêng, ghi SI-SDR trước/sau và thời gian xử lý vào `outputs/real_experiments/<backend>_experiment_metrics.csv`. Đây mới là con đường chấm **model predictions**; đừng nhầm với `outputs/demo/crowd_ablation.csv` được tạo từ oracle proxy. Muốn chấm âm thanh nhạc thật, thay các `mixture.wav`, `vocals_ref.wav`, `instrumental_ref.wav` bằng concert mô phỏng từ **stem thật cùng hiệu ứng vang**, giữ cố định các điều kiện SNR/seed và bảo đảm căn chỉnh. **Không có nguồn tham chiếu** thì chỉ nghe so sánh, không dùng SI-SDR.
+Tất cả cảnh dùng cùng crop, cùng đáp ứng xung vang ba echo cho cả hai stem và crowd, cùng một hệ số chống clipping. Có 0,4 giây crowd-only đầu; ở điều kiện không crowd là im lặng. Đây là giả thiết thuận lợi, không mặc định đúng với concert thật. SNR được tính trên toàn cảnh bằng năng lượng `(vocals + instrumental) / crowd`; bốn điều kiện: không crowd, −5, 0, +5 dB. Các tham chiếu có cùng vang và độ dài với thành phần nhạc trong mixture. Offset, đường dẫn và SNR thực đo được lưu trong metadata.
+
+CSV cho mỗi backend ghi hai nguồn × bốn điều kiện: SI-SDR stereo một hệ số chiếu chung trước và sau lọc, delta = sau − trước, thời gian tách và thời gian lọc từng nguồn. Mục tiêu im lặng cho SI-SDR NaN và cần được ghi rõ. Không chọn tham số lọc theo test; không bỏ delta âm. Nếu độ dài khác nhau chương trình dừng, không âm thầm cắt/đệm kết quả; cần kiểm tra thêm độ trễ và căn chỉnh khi dùng nguồn ngoài. Thời gian là wall-clock end-to-end gồm đọc/ghi và khởi tạo; BS chạy hai subprocess, lần đầu có cả tải model. Làm nóng cache, ghi phần cứng, phiên bản, thời lượng clip và phương pháp đo trước khi so sánh; không cộng `separation_seconds` hai lần theo hai hàng.
+
+Chạy nhiều bài test và nhiều crowd độc lập, giữ cùng danh sách crop và điều kiện cho hai model, lưu mỗi bài vào một thư mục output riêng rồi tổng hợp trung bình/trung vị và phân bố theo nguồn; nghe các lỗi mất giọng, nhạc, tiếng kim loại. Không có reference thì không thể tính SI-SDR. `outputs/demo` trong repo là dữ liệu minh họa cũ, không phải kết quả đánh giá pretrained hoặc U-Net.

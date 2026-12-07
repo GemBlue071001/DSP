@@ -1,0 +1,106 @@
+# =========================
+# Python bytecode and caches
+# =========================
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.pytype/
+.pyre/
+.coverage
+.coverage.*
+htmlcov/
+
+# =========================
+# Virtual environments
+# =========================
+.venv/
+venv/
+env/
+ENV/
+.python-version
+
+# =========================
+# Jupyter / Google Colab
+# =========================
+.ipynb_checkpoints/
+.ipython/
+
+# =========================
+# Datasets and generated results
+# =========================
+datasets/
+dataset/
+data/
+outputs/
+runs/
+logs/
+lightning_logs/
+wandb/
+tensorboard/
+
+# =========================
+# Model weights and checkpoints
+# =========================
+checkpoints/
+weights/
+pretrained/
+*.ckpt
+*.pth
+*.pt
+*.pth.tar
+*.safetensors
+*.onnx
+
+# =========================
+# Large audio/video files
+# Do not commit training data or generated audio to Git.
+# =========================
+*.wav
+*.mp3
+*.flac
+*.ogg
+*.m4a
+*.aac
+*.mp4
+*.avi
+*.mov
+
+# =========================
+# Temporary files and logs
+# =========================
+*.log
+*.tmp
+*.temp
+*.bak
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# =========================
+# Secrets and local settings
+# =========================
+.env
+.env.*
+!.env.example
+secrets/
+credentials.json
+token.json
+
+# =========================
+# IDE / editor
+# =========================
+.vscode/
+.idea/
+*.iml
+
+# =========================
+# Packaging artifacts
+# =========================
+build/
+dist/
+*.egg-info/

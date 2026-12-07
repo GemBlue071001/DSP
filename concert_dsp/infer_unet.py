@@ -18,6 +18,7 @@ def infer(args):
     model.load_state_dict(ckpt['model']);model.eval()
     audio=read_audio(args.input,SR)
     segment=int(args.segment_seconds*SR);hop=segment//2
+    if segment <= 1024: raise ValueError('segment must exceed 1024 samples')
     result=np.zeros((2,2,audio.shape[-1]),np.float64)
     weights=np.zeros(audio.shape[-1],np.float64)
     with torch.inference_mode():
