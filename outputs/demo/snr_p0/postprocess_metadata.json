@@ -1,0 +1,22 @@
+[
+  {
+    "stem": "vocals",
+    "elapsed_s": 0.04429801100002351,
+    "mask_parameters": {
+      "mask_min": 0.20000000298023224,
+      "mask_mean": 0.26044270396232605,
+      "mask_max": 0.9665183424949646,
+      "noise_window_s": 0.35
+    }
+  },
+  {
+    "stem": "instrumental",
+    "elapsed_s": 0.010822996000001694,
+    "mask_parameters": {
+      "mask_min": 0.20000000298023224,
+      "mask_mean": 0.25931039452552795,
+      "mask_max": 0.9485368132591248,
+      "noise_window_s": 0.35
+    }
+  }
+]

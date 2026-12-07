@@ -1,0 +1,12 @@
+{
+  "sample_rate": 44100,
+  "n_fft": 2048,
+  "window": "hann_periodic",
+  "hop_length": 512,
+  "center": true,
+  "stems": ["vocals", "instrumental"],
+  "mask_activation": "sigmoid",
+  "base_channels": 16,
+  "source_target_policy": "vocals = vocals.wav; instrumental = bass.wav + drums.wav + other.wav; not mixture minus predicted vocals",
+  "bs_roformer_policy": "Preserve checkpoint-native STFT and pre/postprocessing; do not copy UNet STFT"
+}

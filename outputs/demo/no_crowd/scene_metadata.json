@@ -1,0 +1,9 @@
+{
+  "seed": 42,
+  "seconds": 4,
+  "sample_rate": 44100,
+  "requested_crowd_snr_db": null,
+  "measured_crowd_snr_db": null,
+  "global_scale": 0.9,
+  "note": "Toy synthesized sources; clean references share same echo with music in mixture."
+}

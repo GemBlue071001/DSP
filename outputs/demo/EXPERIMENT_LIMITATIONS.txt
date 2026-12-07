@@ -1,0 +1,5 @@
+Engineering validation only. The scene comprises synthesized harmonic audio + noise/claps.
+The raw separated stems are ORACLE-generated and are not U-Net/BS-RoFormer predictions.
+These scores cannot establish real concert source separation performance.
+For a real report: train U-Net; run two pretrained BS-RoFormer models; run on MUSDB/concert
+references and compute these same scores. Do not remove failed/negative delta results.
